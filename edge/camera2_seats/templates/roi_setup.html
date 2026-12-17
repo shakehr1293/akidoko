@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>席の範囲設定</title>
+<style>
+  :root { --bg:#f6f7f9; --fg:#1d2330; --muted:#5d6675; --line:#d5d9e0; --accent:#1f6feb; --danger:#c62828; --card:#fff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif; background:var(--bg); color:var(--fg); }
+  header { padding:12px 16px; border-bottom:1px solid var(--line); background:var(--card); }
+  header h1 { margin:0; font-size:18px; }
+  header p { margin:4px 0 0; color:var(--muted); font-size:13px; }
+  main { display:flex; gap:16px; padding:16px; flex-wrap:wrap; align-items:flex-start; }
+  #stage { flex: 1 1 640px; min-width:0; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px; }
+  canvas { width:100%; height:auto; display:block; cursor:crosshair; touch-action:none; background:#222; border-radius:4px; }
+  aside { flex: 0 1 300px; min-width:260px; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; }
+  aside h2 { font-size:15px; margin:0 0 8px; }
+  ol { margin:0; padding:0; list-style:none; }
+  li { display:flex; align-items:center; gap:6px; padding:6px 4px; border-bottom:1px solid var(--line); font-size:13px; }
+  li .name { font-weight:600; min-width:3.5em; }
+  li .coords { color:var(--muted); flex:1; font-variant-numeric: tabular-nums; }
+  li.active { background:#eef4ff; }
+  button { font:inherit; font-size:13px; padding:6px 10px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--fg); cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.small { padding:2px 6px; }
+  button.danger { color:var(--danger); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  #status { margin-top:12px; font-size:13px; min-height:1.5em; white-space:pre-wrap; }
+  #status.err { color:var(--danger); }
+  .hint { font-size:12px; color:var(--muted); margin-top:12px; line-height:1.6; }
+</style>
+</head>
+<body>
+<header>
+  <h1>席の範囲設定（店舗ID <span id="store-id">-</span>）</h1>
+  <p>画像の上をドラッグして席の範囲を追加します。追加した順番が席番号（seat_id）になります。</p>
+</header>
+<main>
+  <div id="stage"><canvas id="canvas" width="640" height="480"></canvas></div>
+  <aside>
+    <h2>席の一覧</h2>
+    <ol id="list"></ol>
+    <div class="row">
+      <button id="btn-reload">画像を撮り直す</button>
+      <button id="btn-clear" class="danger">全部消す</button>
+    </div>
+    <div class="row">
+      <button id="btn-save" class="primary">保存</button>
+      <button id="btn-finish">保存して終了</button>
+    </div>
+    <div id="status"></div>
+    <p class="hint">
+      ・カウンタの内側（店員が映る範囲）は含めないでください。<br>
+      ・現在のサーバは 席0 をカウンタ（4席）、席1・席2 を 4 人テーブルとして扱います。<br>
+      ・画像はこの画面に表示するだけで、保存も送信もしません。
+    </p>
+  </aside>
+</main>
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const listEl = document.getElementById('list');
+const statusEl = document.getElementById('status');
+const img = new Image();
+let rois = [];          // [[x, y, w, h], ...]（画像のピクセル座標）
+let drag = null;        // ドラッグ中の {x0, y0, x1, y1}
+let active = -1;        // 一覧で選択中の席
+let dirty = false;      // 未保存の変更があるか
+
+function setStatus(msg, isErr = false) {
+  statusEl.textContent = msg;
+  statusEl.className = isErr ? 'err' : '';
+}
+
+// 画面上の座標 → 画像のピクセル座標
+function toImage(ev) {
+  const r = canvas.getBoundingClientRect();
+  const x = (ev.clientX - r.left) * canvas.width / r.width;
+  const y = (ev.clientY - r.top) * canvas.height / r.height;
+  return [Math.max(0, Math.min(canvas.width, x)), Math.max(0, Math.min(canvas.height, y))];
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (img.complete && img.naturalWidth) ctx.drawImage(img, 0, 0);
+  const lw = Math.max(2, canvas.width / 320);
+  ctx.font = `bold ${Math.round(canvas.width / 40)}px sans-serif`;
+  rois.forEach(([x, y, w, h], i) => {
+    const color = i === active ? '#ffcc00' : '#00e676';
+    ctx.lineWidth = lw;
+    ctx.strokeStyle = color;
+    ctx.strokeRect(x, y, w, h);
+    const label = `席${i}`;
+    const tw = ctx.measureText(label).width + 8;
+    const th = canvas.width / 40 + 6;
+    ctx.fillStyle = color;
+    ctx.fillRect(x, Math.max(0, y - th), tw, th);
+    ctx.fillStyle = '#000';
+    ctx.fillText(label, x + 4, Math.max(th - 4, y - 4));
+  });
+  if (drag) {
+    ctx.setLineDash([6, 4]);
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = lw;
+    ctx.strokeRect(drag.x0, drag.y0, drag.x1 - drag.x0, drag.y1 - drag.y0);
+    ctx.setLineDash([]);
+  }
+}
+
+function renderList() {
+  listEl.innerHTML = '';
+  if (rois.length === 0) {
+    const li = document.createElement('li');
+    li.textContent = 'まだありません';
+    listEl.appendChild(li);
+  }
+  rois.forEach(([x, y, w, h], i) => {
+    const li = document.createElement('li');
+    if (i === active) li.className = 'active';
+    li.innerHTML = `<span class="name">席${i}</span><span class="coords">${x},${y} ${w}×${h}</span>`;
+    const mk = (text, fn, cls = '') => {
+      const b = document.createElement('button');
+      b.textContent = text; b.className = 'small ' + cls; b.onclick = (e) => { e.stopPropagation(); fn(); };
+      li.appendChild(b);
+    };
+    mk('↑', () => move(i, -1));
+    mk('↓', () => move(i, 1));
+    mk('削除', () => { rois.splice(i, 1); active = -1; changed(); }, 'danger');
+    li.onclick = () => { active = (active === i ? -1 : i); renderList(); draw(); };
+    listEl.appendChild(li);
+  });
+}
+
+function move(i, d) {
+  const j = i + d;
+  if (j < 0 || j >= rois.length) return;
+  [rois[i], rois[j]] = [rois[j], rois[i]];
+  active = j;
+  changed();
+}
+
+function changed() { dirty = true; renderList(); draw(); setStatus('未保存の変更があります'); }
+
+canvas.addEventListener('pointerdown', (ev) => {
+  const [x, y] = toImage(ev);
+  drag = { x0: x, y0: y, x1: x, y1: y };
+  canvas.setPointerCapture(ev.pointerId);
+});
+canvas.addEventListener('pointermove', (ev) => {
+  if (!drag) return;
+  [drag.x1, drag.y1] = toImage(ev);
+  draw();
+});
+canvas.addEventListener('pointerup', () => {
+  if (!drag) return;
+  const x = Math.round(Math.min(drag.x0, drag.x1)), y = Math.round(Math.min(drag.y0, drag.y1));
+  const w = Math.round(Math.abs(drag.x1 - drag.x0)), h = Math.round(Math.abs(drag.y1 - drag.y0));
+  drag = null;
+  if (w >= 10 && h >= 10) { rois.push([x, y, w, h]); active = rois.length - 1; changed(); }
+  else draw();
+});
+
+async function loadSnapshot() {
+  setStatus('カメラの画像を取得しています…');
+  try {
+    const res = await fetch('/snapshot.jpg?t=' + Date.now());
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || `HTTP ${res.status}`);
+    }
+    const url = URL.createObjectURL(await res.blob());
+    await new Promise((ok, ng) => { img.onload = ok; img.onerror = ng; img.src = url; });
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    draw();
+    setStatus(`画像 ${img.naturalWidth}×${img.naturalHeight}` + (dirty ? '（未保存の変更があります）' : ''));
+  } catch (e) {
+    setStatus('画像を取得できませんでした: ' + e.message, true);
+  }
+}
+
+async function save() {
+  const res = await fetch('/api/save', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rois }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  dirty = false;
+  setStatus(`${data.saved}席を保存しました（${data.width}×${data.height}）\n${data.path}`);
+  return data;
+}
+
+document.getElementById('btn-reload').onclick = loadSnapshot;
+document.getElementById('btn-clear').onclick = () => {
+  if (rois.length && confirm('すべての席の範囲を消しますか？')) { rois = []; active = -1; changed(); }
+};
+document.getElementById('btn-save').onclick = () => save().catch(e => setStatus('保存に失敗しました: ' + e.message, true));
+document.getElementById('btn-finish').onclick = async () => {
+  try {
+    if (dirty || rois.length) await save();
+    await fetch('/api/finish', { method: 'POST' });
+    setStatus('保存して終了しました。このページは閉じてかまいません。');
+    document.querySelectorAll('button').forEach(b => b.disabled = true);
+  } catch (e) { setStatus('保存に失敗しました: ' + e.message, true); }
+};
+window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+(async () => {
+  try {
+    const cfg = await (await fetch('/api/config')).json();
+    document.getElementById('store-id').textContent = cfg.store_id;
+    rois = cfg.rois || [];
+  } catch (e) { setStatus('設定を読み込めませんでした: ' + e.message, true); }
+  renderList();
+  await loadSnapshot();
+})();
+</script>
+</body>
+</html>

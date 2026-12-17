@@ -1,0 +1,19 @@
+# サーバ（server/app/app.py）を Pi で動かす systemd ユニットのテンプレート（setup_pi.sh --with-server で配置）。
+# app.py の debug=True（LAN に Werkzeug デバッガを公開してしまう）を通らないよう、flask コマンドで起動する。
+[Unit]
+Description=akidoko API server (Flask)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@REPO@/server/app
+Environment=PYTHONUNBUFFERED=1
+ExecStartPre=@REPO@/.venv/bin/python create_DB.py
+ExecStart=@REPO@/.venv/bin/flask --app app run --host 0.0.0.0 --port 3000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

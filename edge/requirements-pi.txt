@@ -1,0 +1,9 @@
+# Raspberry Pi 4/5（aarch64 / 64bit Raspberry Pi OS Bookworm 以降）用の最小依存。
+# PC 用の requirements.txt は x86/GPU 向けのピン留めを含むため、Pi ではこちらを使う。
+# torch / torchvision は setup_pi.sh が PyTorch 公式の CPU 版（download.pytorch.org/whl/cpu）から先に入れる。
+# PyPI の aarch64 版 torch は CUDA 版で、不要な nvidia-* パッケージが数 GB 入るため。
+ultralytics==8.4.71
+requests==2.34.2
+flask==3.1.2
+# サーバ（server/app/app.py）も Pi で動かす場合（setup_pi.sh --with-server）に使う
+flask-cors==6.0.1

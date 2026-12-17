@@ -1,0 +1,16 @@
+# フロントエンド（frontend/）を配信する systemd ユニットのテンプレート（setup_pi.sh --with-server で配置）。
+# PC のブラウザで http://<PiのIP>:8000 を開く。
+[Unit]
+Description=akidoko frontend (static files)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+ExecStart=@REPO@/.venv/bin/python -m http.server 8000 --directory @REPO@/frontend
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,4 +1,8 @@
-const API_URL = 'http://10.77.99.141:3000/api/status';
+// Web サーバから配信されているとき（Raspberry Pi で動かす場合など）は、同じホストの 3000 番を使う。
+// ファイルを直接開いたとき（file://）は従来どおり開発 PC のサーバを使う。
+const API_URL = location.protocol.startsWith('http')
+    ? `${location.protocol}//${location.hostname}:3000/api/status`
+    : 'http://10.77.99.141:3000/api/status';
 
 // カウンター・テーブル共通の更新処理
 function updateSeatCard(id, vacant, total) {
