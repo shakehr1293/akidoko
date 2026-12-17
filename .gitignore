@@ -222,3 +222,6 @@ __marimo__/
 
 # データベース関係
 *.db
+
+# Pi ごとの設定
+edge/deploy/camera2.env
