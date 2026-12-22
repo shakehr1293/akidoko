@@ -225,3 +225,6 @@ __marimo__/
 
 # Pi ごとの設定
 edge/deploy/camera2.env
+
+# Windows からコピーした際に付く代替データストリーム
+*:Zone.Identifier
